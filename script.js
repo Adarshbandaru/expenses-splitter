@@ -1,7 +1,26 @@
 // Data Structures (implementing the same logic as C++)
-const people = new Map(); // Map for O(log n) lookup
-const expenses = []; // Vector for dynamic storage
+let people = new Map(); // Map for O(log n) lookup
+let expenses = []; // Vector for dynamic storage
 let selectedParticipants = []; // Array for selected participants
+
+// Load from LocalStorage on mount
+function loadFromStorage() {
+    const pData = localStorage.getItem('es_people');
+    if (pData) {
+        const arr = JSON.parse(pData);
+        people = new Map(arr);
+    }
+    const eData = localStorage.getItem('es_expenses');
+    if (eData) {
+        expenses = JSON.parse(eData);
+    }
+}
+
+// Save to LocalStorage
+function saveToStorage() {
+    localStorage.setItem('es_people', JSON.stringify(Array.from(people.entries())));
+    localStorage.setItem('es_expenses', JSON.stringify(expenses));
+}
 
 // Add Person Function
 function addPerson() {
@@ -22,8 +41,10 @@ function addPerson() {
     
     updatePersonDropdowns();
     updateBalances();
+    saveToStorage();
     
-    alert(`Added: ${name}`);
+    // Create a temporary toast for feedback
+    showToast(`Added: ${name}`);
 }
 
 // Update dropdown menus
@@ -32,7 +53,7 @@ function updatePersonDropdowns() {
     const participantSelect = document.getElementById('participantSelect');
     
     payerSelect.innerHTML = '<option value="">Select person</option>';
-    participantSelect.innerHTML = '<option value="">Select participant</option>';
+    participantSelect.innerHTML = '<option value="">Select participant</option><option value="ALL">--- SELECT ALL ---</option>';
     
     // Map traversal - O(n)
     for (const [name, person] of people) {
@@ -48,6 +69,13 @@ function addParticipant() {
     
     if (!participant) {
         alert('Please select a participant');
+        return;
+    }
+
+    if (participant === 'ALL') {
+        selectedParticipants = Array.from(people.keys());
+        updateParticipantsDisplay();
+        select.value = '';
         return;
     }
     
@@ -90,7 +118,7 @@ function addExpense() {
     const payer = document.getElementById('expensePayer').value;
     
     if (!desc || !amount || !payer || selectedParticipants.length === 0) {
-        alert('Please fill all fields and add participants');
+        alert('Please fill all fields and add at least one participant');
         return;
     }
     
@@ -113,6 +141,8 @@ function addExpense() {
     
     // Store expense in vector
     expenses.push({
+        id: Date.now(),
+        date: new Date().toLocaleDateString(),
         description: desc,
         amount: amount,
         paidBy: payer,
@@ -126,13 +156,38 @@ function addExpense() {
     selectedParticipants = [];
     updateParticipantsDisplay();
     
-    // Update displays
+    // Update displays and save
     updateBalances();
     updateExpenses();
     updateSettlement();
     updateStats();
+    saveToStorage();
     
-    alert(`Expense added: ${desc} ($${amount.toFixed(2)})\nSplit: $${splitAmount.toFixed(2)} each`);
+    showToast(`Expense Added! Split: ₹${splitAmount.toFixed(2)} each`);
+}
+
+// Clear all data
+function clearData() {
+    if(confirm('Are you sure you want to clear all data? This cannot be undone.')) {
+        localStorage.removeItem('es_people');
+        localStorage.removeItem('es_expenses');
+        people.clear();
+        expenses = [];
+        selectedParticipants = [];
+        init();
+        showToast('All data cleared');
+    }
+}
+
+// Display Toast Notification
+function showToast(msg) {
+    const t = document.createElement('div');
+    t.className = 'toast show';
+    t.innerText = msg;
+    document.body.appendChild(t);
+    setTimeout(() => {
+        t.remove();
+    }, 3000);
 }
 
 // Update balances display
@@ -156,25 +211,28 @@ function updateBalances() {
         let cardClass = 'balance-zero';
         let amountClass = 'zero';
         let status = 'settled';
+        let amountDisplay = `₹0.00`;
         
         if (balance > 0.01) {
             cardClass = 'balance-positive';
             amountClass = 'positive';
             status = 'gets back';
+            amountDisplay = `+₹${Math.abs(balance).toFixed(2)}`;
         } else if (balance < -0.01) {
             cardClass = 'balance-negative';
             amountClass = 'negative';
             status = 'owes';
+            amountDisplay = `-₹${Math.abs(balance).toFixed(2)}`;
         }
         
         html += `
             <div class="balance-card ${cardClass}">
-                <div>
+                <div class="balance-info">
                     <strong>${name}</strong>
-                    <div style="color: #666; font-size: 0.9em;">${status}</div>
+                    <div class="balance-status">${status}</div>
                 </div>
                 <div class="balance-amount ${amountClass}">
-                    $${Math.abs(balance).toFixed(2)}
+                    ${amountDisplay}
                 </div>
             </div>
         `;
@@ -197,21 +255,27 @@ function updateExpenses() {
         return;
     }
     
+    // Sort expenses latest first
+    const sortedExpenses = [...expenses].reverse();
+    
     let html = '';
     // Vector traversal - O(n)
-    for (let i = 0; i < expenses.length; i++) {
-        const exp = expenses[i];
+    for (let i = 0; i < sortedExpenses.length; i++) {
+        const exp = sortedExpenses[i];
         html += `
             <div class="expense-card">
                 <div class="expense-header">
-                    <h3>${exp.description}</h3>
-                    <div class="expense-amount">$${exp.amount.toFixed(2)}</div>
+                    <div class="expense-title">
+                        <h3>${exp.description}</h3>
+                        <span class="expense-date">${exp.date || ''}</span>
+                    </div>
+                    <div class="expense-amount">₹${exp.amount.toFixed(2)}</div>
                 </div>
-                <div style="color: #666; margin-bottom: 10px;">
-                    Paid by: <strong>${exp.paidBy}</strong>
+                <div class="expense-details">
+                    Paid by: <strong class="payer-badge">${exp.paidBy}</strong>
                 </div>
-                <div style="color: #666;">
-                    Participants: ${exp.participants.join(', ')}
+                <div class="expense-participants">
+                    Shared with: <span>${exp.participants.join(', ')}</span>
                 </div>
             </div>
         `;
@@ -247,20 +311,26 @@ function updateSettlement() {
     }
     
     let html = '';
+    
+    // Generate transactions
     for (const debtor of debtors) {
         for (const creditor of creditors) {
+            if(debtor.amount < 0.01 || creditor.amount < 0.01) continue;
+            
             const amount = Math.min(debtor.amount, creditor.amount);
             if (amount > 0.01) {
                 html += `
                     <div class="settlement-card">
-                        <div><strong>${debtor.name}</strong></div>
-                        <div class="settlement-arrow">→</div>
-                        <div><strong>${creditor.name}</strong></div>
-                        <div style="margin-left: auto; font-size: 1.2em; font-weight: 600; color: #ff9800;">
-                            $${amount.toFixed(2)}
+                        <div class="settler from">${debtor.name}</div>
+                        <div class="settlement-arrow"><i class="fas fa-arrow-right"></i> owes</div>
+                        <div class="settler to">${creditor.name}</div>
+                        <div class="settlement-amount">
+                            ₹${amount.toFixed(2)}
                         </div>
                     </div>
                 `;
+                debtor.amount -= amount;
+                creditor.amount -= amount;
             }
         }
     }
@@ -297,7 +367,7 @@ function updateStats() {
         personExpenses.set(exp.paidBy, (personExpenses.get(exp.paidBy) || 0) + exp.amount);
     }
     
-    let maxSpender = '';
+    let maxSpender = 'None';
     let maxAmount = 0;
     for (const [name, amount] of personExpenses) {
         if (amount > maxAmount) {
@@ -308,21 +378,25 @@ function updateStats() {
     
     content.innerHTML = `
         <div class="stats-grid">
-            <div class="stat-card">
-                <div class="stat-number">$${totalExpenses.toFixed(2)}</div>
+            <div class="stat-card primary-stat">
+                <div class="stat-icon">💰</div>
+                <div class="stat-number">₹${totalExpenses.toFixed(2)}</div>
                 <div class="stat-label">Total Expenses</div>
             </div>
             <div class="stat-card">
+                <div class="stat-icon">🧾</div>
                 <div class="stat-number">${expenses.length}</div>
                 <div class="stat-label">Number of Expenses</div>
             </div>
             <div class="stat-card">
-                <div class="stat-number">$${averageExpense.toFixed(2)}</div>
+                <div class="stat-icon">📈</div>
+                <div class="stat-number">₹${averageExpense.toFixed(2)}</div>
                 <div class="stat-label">Average Expense</div>
             </div>
-            <div class="stat-card">
+            <div class="stat-card highlight">
+                <div class="stat-icon">👑</div>
                 <div class="stat-number">${maxSpender}</div>
-                <div class="stat-label">Highest Spender<br>($${maxAmount.toFixed(2)})</div>
+                <div class="stat-label">Top Payer (₹${maxAmount.toFixed(2)})</div>
             </div>
         </div>
     `;
@@ -340,15 +414,24 @@ function showTab(tabName) {
     
     // Show selected tab
     document.getElementById(tabName).classList.add('active');
-    event.target.classList.add('active');
+    if (event) {
+        event.target.classList.add('active');
+    }
 }
 
 // Initialize the application
 function init() {
+    loadFromStorage();
+    updatePersonDropdowns();
     updateBalances();
     updateExpenses();
     updateSettlement();
     updateStats();
+    
+    // Optional shortcut to add participants on enter press
+    document.getElementById('personName')?.addEventListener('keypress', function (e) {
+        if (e.key === 'Enter') addPerson();
+    });
 }
 
 // Start the application
